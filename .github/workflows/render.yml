@@ -1,0 +1,96 @@
+name: Render Remotion 9x16
+
+on:
+  workflow_dispatch:
+    inputs:
+      resolution:
+        description: 'Lebar output (720 = cepat, 1080 = HD)'
+        required: true
+        default: '720'
+        type: choice
+        options:
+          - '720'
+          - '1080'
+      mode:
+        description: 'Mode render'
+        required: true
+        default: 'stills'
+        type: choice
+        options:
+          - 'stills'
+          - 'full'
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ekstrak ZIP proyek
+        run: |
+          mkdir -p work
+          python3 -m zipfile -e "Remotion GitHub Niatnya Hemat.zip" work
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install system deps (FFmpeg & Chromium libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
+
+      - name: Install Python deps
+        run: pip install --quiet numpy scipy pillow
+
+      - name: Install Node deps
+        working-directory: work
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Build script & check physics
+        working-directory: work
+        env:
+          OUT_W: ${{ github.event.inputs.resolution }}
+        run: |
+          python3 tools/build_script.py
+          python3 tools/collision_check.py
+
+      - name: Render still sheet (uji visual)
+        if: github.event.inputs.mode == 'stills'
+        working-directory: work
+        run: |
+          mkdir -p out/stills
+          node tools/stillsf.mjs out/stills 45 150 320 590 690 850 940 1120
+          python3 tools/sheet.py out/stills 45 150 320 590 690 850 940 1120
+
+      - name: Render full MP4 (CONC=1)
+        if: github.event.inputs.mode == 'full'
+        working-directory: work
+        env:
+          CONC: '1'
+        run: |
+          mkdir -p out
+          node tools/render.mjs "" "$PWD/out/Niatnya Hemat Malah Boncos.mp4"
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height,r_frame_rate -of default=noprint_wrappers=1 "out/Niatnya Hemat Malah Boncos.mp4"
+
+      - name: Upload still sheet artifact
+        if: github.event.inputs.mode == 'stills'
+        uses: actions/upload-artifact@v4
+        with:
+          name: still-sheet-${{ github.event.inputs.resolution }}p
+          path: work/out/stills/sheet.png
+
+      - name: Upload MP4 artifact
+        if: github.event.inputs.mode == 'full'
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-mp4-${{ github.event.inputs.resolution }}p
+          path: work/out/Niatnya Hemat Malah Boncos.mp4
